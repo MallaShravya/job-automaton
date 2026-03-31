@@ -1,0 +1,85 @@
+# Job Automaton Configuration
+# Copy this file to config.yaml and fill in your credentials:
+#   cp config.example.yaml config.yaml
+
+keywords:
+  # Primary role targets — customize to your job search
+  roles:
+    - "AI Engineer"
+    - "Machine Learning Engineer"
+    - "ML Engineer"
+    - "Data Scientist"
+    - "Product Engineer"
+    - "Product Manager"
+    - "Crypto AI"
+    - "Web3 AI"
+    - "DeFi"
+    - "LLM Engineer"
+    - "Applied AI"
+    - "Foundation Model"
+    - "GenAI"
+    - "Generative AI"
+
+  # Boost score if these appear
+  bonus_keywords:
+    - "remote"
+    - "global"
+    - "worldwide"
+    - "anywhere"
+    - "startup"
+    - "crypto"
+    - "blockchain"
+    - "token"
+    - "decentralized"
+    - "LLM"
+    - "GPT"
+    - "transformer"
+    - "diffusion"
+    - "RAG"
+    - "agent"
+
+  # Minimum salary to prioritize (USD)
+  min_salary: 85000
+
+  # Skip postings that match these
+  negative_keywords:
+    - "senior staff"
+    - "director"
+    - "VP"
+    - "internship"
+    - "intern"
+    - "unpaid"
+
+# Minimum relevance score (0-100) to trigger notification
+min_score: 30
+
+# Telegram bot settings (see README for setup instructions)
+telegram:
+  bot_token: ""       # From @BotFather (e.g. "7123456789:AAH...")
+  chat_id: ""         # Your personal chat ID (e.g. "123456789")
+
+# Source-specific settings
+sources:
+  hn:
+    enabled: true
+  wellfound:
+    enabled: false  # 403 blocked — needs headless browser
+  linkedin:
+    enabled: true
+  telegram_channels:
+    enabled: false  # Set to true after adding API credentials below
+    api_id: 0             # From https://my.telegram.org
+    api_hash: ""          # From https://my.telegram.org
+    # Telegram channels to monitor — add your own
+    channels:
+      # - "@channelname"
+    # Only fetch messages from the last N hours
+    lookback_hours: 24
+  twitter:
+    enabled: false
+    api_key: ""
+    api_secret: ""
+    bearer_token: ""
+
+# Max notifications per run (to avoid spam)
+max_notifications: 15

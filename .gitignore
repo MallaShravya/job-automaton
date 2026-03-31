@@ -1,0 +1,5 @@
+jobs.db
+cron.log
+__pycache__/
+*.session
+config.yaml
