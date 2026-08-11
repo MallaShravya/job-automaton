@@ -67,6 +67,20 @@ def _is_remote_global(text: str) -> bool:
     return False
 
 
+def _is_india_based(text: str) -> bool:
+    """Check if the job is on-site/hybrid in India — as acceptable as remote here."""
+    india_patterns = [
+        r'\bindia\b', r'\bbengaluru\b', r'\bbangalore\b', r'\bhyderabad\b',
+        r'\bmumbai\b', r'\bnew delhi\b', r'\bdelhi\b', r'\bgurgaon\b',
+        r'\bgurugram\b', r'\bnoida\b', r'\bpune\b', r'\bchennai\b',
+        r'\bkolkata\b', r'\bahmedabad\b',
+    ]
+    for pattern in india_patterns:
+        if re.search(pattern, text, re.IGNORECASE):
+            return True
+    return False
+
+
 def score_job(job: Job, config: dict) -> float:
     """Score a job 0-100 based on keyword relevance to the config."""
     keywords = config.get("keywords", {})
@@ -104,8 +118,8 @@ def score_job(job: Job, config: dict) -> float:
     bonus_matches = sum(1 for kw in bonus if kw in combined)
     score += min(bonus_matches * 5, 15)
 
-    # Remote/global boost (+15 points)
-    if _is_remote_global(combined):
+    # Location boost (+15 points) — remote or India-based both qualify
+    if _is_remote_global(combined) or _is_india_based(combined):
         score += 15
 
     # Salary boost (+15 points if meets minimum)

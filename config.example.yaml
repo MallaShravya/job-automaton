@@ -39,7 +39,7 @@ keywords:
     - "agent"
 
   # Minimum salary to prioritize (USD)
-  min_salary: 85000
+  min_salary: 50000
 
   # Skip postings that match these
   negative_keywords:

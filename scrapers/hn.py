@@ -3,6 +3,7 @@
 import re
 import requests
 from datetime import datetime
+from html import unescape
 from db import Job
 from scrapers.base import BaseScraper
 
@@ -34,8 +35,10 @@ class HNScraper(BaseScraper):
 
     def _find_latest_thread(self) -> str | None:
         """Find the most recent 'Who is hiring?' thread by whoishiring."""
+        # search_by_date, not search — /search ranks by relevance and returns a
+        # 2020 thread ("Who is hiring right now?") ahead of the current month's.
         resp = requests.get(
-            f"{HN_ALGOLIA_API}/search",
+            f"{HN_ALGOLIA_API}/search_by_date",
             params={
                 "query": "\"Ask HN: Who is hiring?\"",
                 "tags": "story,author_whoishiring",
@@ -66,9 +69,14 @@ class HNScraper(BaseScraper):
             return None
 
         # HN hiring comments typically start with "Company | Role | Location | ..."
-        # Strip HTML tags for parsing
+        # The API returns HTML: paragraphs are <p>, entities are escaped. Turn the
+        # paragraph breaks into newlines first so the header stays its own line,
+        # then strip remaining tags, then unescape (in that order, so entities
+        # like &lt;b&gt; can't become tags after stripping).
+        text = re.sub(r"<\s*/?\s*(p|br)\s*/?\s*>", "\n", text, flags=re.IGNORECASE)
         clean = re.sub(r"<[^>]+>", " ", text)
-        clean = clean.strip()
+        clean = unescape(clean)
+        clean = re.sub(r"[ \t]+", " ", clean).strip()
 
         if not clean:
             return None

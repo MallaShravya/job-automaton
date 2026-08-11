@@ -1,11 +1,17 @@
 """Send job notifications via Telegram bot."""
 
 import re
+import time
 import requests
 from html import escape
 
 
 TELEGRAM_API = "https://api.telegram.org"
+
+# Telegram throttles to roughly one message per second per chat. Sending a burst
+# gets connections reset, so pace the sends and retry the ones that still fail.
+SEND_INTERVAL = 1.1
+MAX_ATTEMPTS = 3
 
 
 def send_telegram(bot_token: str, chat_id: str, jobs: list[dict], max_per_run: int = 15):
@@ -17,25 +23,41 @@ def send_telegram(bot_token: str, chat_id: str, jobs: list[dict], max_per_run: i
 
     sent_hashes = []
 
-    for job in jobs[:max_per_run]:
+    for i, job in enumerate(jobs[:max_per_run]):
+        if i:
+            time.sleep(SEND_INTERVAL)
         text = format_job_message(job)
-        try:
-            resp = requests.post(
-                f"{TELEGRAM_API}/bot{bot_token}/sendMessage",
-                json={
-                    "chat_id": chat_id,
-                    "text": text,
-                    "parse_mode": "HTML",
-                    "disable_web_page_preview": False,
-                },
-                timeout=10,
-            )
-            if resp.status_code == 200:
-                sent_hashes.append(job["url_hash"])
-            else:
-                print(f"[Telegram] Failed to send: {resp.status_code} {resp.text}")
-        except Exception as e:
-            print(f"[Telegram] Error sending message: {e}")
+
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                resp = requests.post(
+                    f"{TELEGRAM_API}/bot{bot_token}/sendMessage",
+                    json={
+                        "chat_id": chat_id,
+                        "text": text,
+                        "parse_mode": "HTML",
+                        "disable_web_page_preview": False,
+                    },
+                    timeout=10,
+                )
+                if resp.status_code == 200:
+                    sent_hashes.append(job["url_hash"])
+                    break
+
+                # 429 tells us exactly how long to wait; anything else back off
+                if resp.status_code == 429:
+                    wait = resp.json().get("parameters", {}).get("retry_after", 5)
+                else:
+                    print(f"[Telegram] Failed to send: {resp.status_code} {resp.text}")
+                    if resp.status_code < 500:
+                        break  # malformed request — retrying won't help
+                    wait = attempt * 2
+            except Exception as e:
+                print(f"[Telegram] Error sending message (attempt {attempt}): {e}")
+                wait = attempt * 2
+
+            if attempt < MAX_ATTEMPTS:
+                time.sleep(wait)
 
     print(f"[Telegram] Sent {len(sent_hashes)}/{len(jobs)} notifications")
     return sent_hashes

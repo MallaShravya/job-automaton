@@ -85,11 +85,12 @@ def run(dry_run: bool = False):
     no_ai = "--no-ai" in sys.argv
     if not no_ai:
         print(f"\n[AI] Screening top candidates to find {max_notif} quality matches...")
-        screened = ai_screen_jobs(unnotified, target_count=max_notif)
-        # Mark rejected ones as notified so they don't come back
-        screened_hashes = {j["url_hash"] for j in screened}
-        for job in unnotified:
-            if job["url_hash"] not in screened_hashes:
+        screened, rejected = ai_screen_jobs(unnotified, target_count=max_notif)
+        # Retire only the jobs the AI actually looked at and turned down. Anything
+        # past the cutoff was never evaluated and stays queued for the next run.
+        # Never on a dry run, which must not consume jobs it isn't going to send.
+        if not dry_run:
+            for job in rejected:
                 mark_notified(conn, job["url_hash"])
         unnotified = screened
 

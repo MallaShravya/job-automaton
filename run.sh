@@ -1,30 +1,41 @@
 #!/bin/bash
-# Job Automaton daily runner
-# Activates venv, runs the pipeline, logs output
+# Job Automaton daily runner (macOS / Linux)
+# Run this from cron. Paths resolve relative to this script, so no editing needed.
+#
+#   ./run.sh            # real run: scrape, screen, send to Telegram
+#   ./run.sh --dry-run  # safe test: log results without consuming jobs
 
-export PATH="/Users/swatipratyusha/.local/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
-export HOME="/Users/swatipratyusha"
+REPO_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+LOGFILE="$REPO_DIR/cron.log"
 
-cd /Users/swatipratyusha/job-automaton
+cd "$REPO_DIR" || exit 1
 
-# Use venv python if available, else system python
-PYTHON="/Users/swatipratyusha/Documents/official/prayogam/venv/bin/python3"
-if [ ! -f "$PYTHON" ]; then
-    PYTHON="/Library/Frameworks/Python.framework/Versions/3.10/bin/python3"
+# cron runs with a minimal PATH — add the usual places tools get installed
+export PATH="$HOME/.local/bin:/usr/local/bin:/opt/homebrew/bin:/usr/bin:/bin:$PATH"
+
+# Prefer a virtualenv in the repo, else whatever python3 is on PATH
+PYTHON="$REPO_DIR/.venv/bin/python"
+if [ ! -x "$PYTHON" ]; then
+    PYTHON="$(command -v python3)"
 fi
 
-LOGFILE="/Users/swatipratyusha/job-automaton/cron.log"
+if [ -z "$PYTHON" ]; then
+    echo "$(date): FATAL: no python3 found on PATH" >> "$LOGFILE"
+    exit 1
+fi
 
 echo "==============================" >> "$LOGFILE"
 echo "Run: $(date)" >> "$LOGFILE"
 
-# Check if claude CLI is available for AI screening
-if command -v claude &>/dev/null; then
-    $PYTHON main.py >> "$LOGFILE" 2>&1
-else
+ARGS=("main.py" "$@")
+
+# Skip AI screening if the claude CLI isn't installed
+if ! command -v claude &>/dev/null; then
     echo "claude CLI not available, running without AI screening" >> "$LOGFILE"
-    $PYTHON main.py --no-ai >> "$LOGFILE" 2>&1
+    ARGS+=("--no-ai")
 fi
+
+PYTHONUNBUFFERED=1 PYTHONIOENCODING=utf-8 "$PYTHON" "${ARGS[@]}" >> "$LOGFILE" 2>&1
 
 echo "Done: $(date)" >> "$LOGFILE"
 echo "" >> "$LOGFILE"

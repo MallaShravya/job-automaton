@@ -1,0 +1,7 @@
+# Shell scripts must keep LF endings — CRLF breaks the shebang on macOS/Linux
+# ("bad interpreter: /bin/bash^M"). PowerShell is happy either way.
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.py text
+*.yaml text
+*.md text

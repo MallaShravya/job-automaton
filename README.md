@@ -1,148 +1,271 @@
 # Job Automaton
 
-Automated job discovery pipeline. Scrapes HN, LinkedIn, and Telegram channels, filters by your target roles using keyword scoring + AI screening (Claude), and sends matches to your Telegram.
+**A robot that job-hunts for you while you sleep.**
 
-## How it works
+Every morning it checks job boards, throws out the ones that don't fit what you're
+looking for, and sends the good ones to you on Telegram. You wake up to a handful of
+relevant jobs on your phone instead of spending an hour scrolling job sites.
+
+It runs on your own computer, it's free, and nobody sees your job search but you.
+
+---
+
+## What you actually get
+
+Once a day, messages like this arrive in your Telegram:
 
 ```
-[HN / LinkedIn / Telegram Channels] → Scrapers → Keyword Filter → SQLite Dedup → Claude AI Screen → Telegram Bot Notification
+🔍 Senior AI Engineer
+🏢 Starbridge
+📊 Score: 100/100
+📌 Source: hackernews
+🌍 Remote  💰 $150k+
+
+Starbridge | Senior AI Engineer | Remote | Full-time
+We're building an AI platform that turns large-scale public
+and enterprise data into reliable sales insights...
+
+✅ Apply  |  🔗 Source
 ```
 
-- **Keyword filter** scores jobs 0-100 based on role match, remote status, salary, bonus keywords
-- **AI screening** uses Claude to verify: correct role, truly global remote, $85k+ USD salary
-- **Dedup** ensures you never get the same job twice
-- **Telegram bot** sends formatted notifications with apply links
+You never get the same job twice, even if it's posted in several places.
+
+---
+
+## How it decides what's worth sending
+
+Think of it as three filters, each one stricter than the last:
+
+1. **Gather** — pulls fresh postings from Hacker News' monthly "Who is hiring?" thread,
+   LinkedIn, and (optionally) any Telegram job channels you follow.
+2. **Score** — a quick keyword pass, 0–100. Does the job title match a role you want?
+   Is it remote? Does it mention a salary you'd accept? Anything scoring too low is
+   dropped without further thought.
+3. **Read it properly** — the survivors get read by Claude, which catches what keywords
+   can't. It notices that a "Product Engineer" job at a plastics factory is a mechanical
+   engineering role, not a software one. It notices that "Remote (US only)" isn't remote
+   if you live elsewhere.
+
+Then the ones that make it through get sent to you. Everything else is remembered so it
+never comes back.
+
+---
+
+## What you'll need
+
+| | |
+|---|---|
+| **Python 3.10+** | [python.org/downloads](https://www.python.org/downloads/) — tick "Add Python to PATH" during install |
+| **A Telegram account** | Free, on your phone. This is how the jobs reach you |
+| **[Claude Code](https://claude.com/claude-code)** | *Optional.* Powers step 3 above. Without it you still get steps 1–2 |
+
+No API keys, no paid services, no accounts to create beyond Telegram.
 
 ---
 
 ## Setup
 
-### 1. Clone and install
+Takes about ten minutes, most of it waiting for things to install.
+
+### 1. Download it
 
 ```bash
-git clone https://github.com/turquoiselake/job-automaton.git
+git clone https://github.com/MallaShravya/job-automaton.git
 cd job-automaton
 pip install -r requirements.txt
 ```
 
-### 2. Create your Telegram bot (for notifications)
+### 2. Make yourself a Telegram bot
 
-1. Open Telegram and message [@BotFather](https://t.me/BotFather)
-2. Send `/newbot`
-3. Choose a display name (e.g. "Job Automaton")
-4. Choose a username (must end in `bot`, e.g. `my_job_bot`)
-5. BotFather gives you a **bot token** — save it (looks like `7123456789:AAH...`)
-6. Open a chat with your new bot and send it any message (e.g. "hi")
-7. Open this URL in your browser (replace `<TOKEN>` with your bot token):
+A "bot" here is just the sender the messages come from. Creating one is a chat conversation:
+
+1. Open Telegram and search for **@BotFather** (it's the official one, with a blue check)
+2. Send it `/newbot`
+3. It asks for a display name — anything, e.g. `Job Automaton`
+4. It asks for a username — must end in `bot`, e.g. `my_job_hunter_bot`
+5. It replies with a **token** that looks like `7123456789:AAH...` — copy it
+
+Now tell your new bot you exist, so it's allowed to message you:
+
+6. Search for the username you just picked, open the chat, and send it `hi`
+
+Finally, find your **chat ID** — the address your messages get sent to:
+
+7. Open this in your browser, replacing `<TOKEN>` with the token from step 5:
    ```
    https://api.telegram.org/bot<TOKEN>/getUpdates
    ```
-8. In the JSON response, find `"chat":{"id":123456789}` — that number is your **chat ID**
+8. In the wall of text, find `"chat":{"id":123456789` — that number is your chat ID
 
-### 3. Configure
+### 3. Fill in your settings
 
 ```bash
 cp config.example.yaml config.yaml
 ```
 
-Edit `config.yaml` and add:
-- Your **bot token** and **chat ID** under `telegram:`
-- Customize **roles**, **bonus_keywords**, **negative_keywords** to match your job search
-- Adjust **min_score** (default 30) and **min_salary** (default 85000)
+Open `config.yaml` and paste in the two things you just got:
 
-### 4. (Optional) Set up Telegram channel monitoring
-
-This lets the bot scrape job postings from Telegram channels you're subscribed to.
-
-1. Go to [https://my.telegram.org](https://my.telegram.org) and log in
-2. Click **API development tools**
-3. Create an app (any short name, platform: Desktop)
-4. Copy your **API ID** (a number) and **API Hash** (a hex string)
-5. Add them to `config.yaml` under `sources.telegram_channels`
-6. Set `enabled: true`
-7. Run the channel discovery script:
-   ```bash
-   python list_channels.py
-   ```
-   It will ask for your phone number + Telegram code (one-time login). Then it lists all your channels — add the job-related ones to `config.yaml`.
-
-### 5. (Optional) AI screening with Claude
-
-If you have [Claude Code](https://claude.ai/claude-code) installed, the pipeline uses `claude -p` to intelligently screen each job for:
-- Role relevance
-- Global remote (not US-only)
-- Salary >= $85k USD
-- Filters out non-job posts (news, promos, price updates)
-
-No API key needed — works with your Claude Code login. To skip AI screening:
-```bash
-python main.py --no-ai
+```yaml
+telegram:
+  bot_token: "7123456789:AAH..."
+  chat_id: "123456789"
 ```
+
+While you're in there, edit the `roles:` list to the jobs *you* want. The defaults are
+AI/ML roles — change them to "Frontend Engineer", "UX Designer", whatever fits.
+
+> `config.yaml` holds your private token and is never uploaded to GitHub — it's listed
+> in `.gitignore`. Keep it that way, and don't paste your token anywhere public.
+
+### 4. Try it
+
+```bash
+python main.py --dry-run
+```
+
+This does everything except send messages — results print to your screen instead. Nothing
+is saved, so you can run it as many times as you like while tuning your settings.
+
+When it looks right, run it for real:
+
+```bash
+python main.py
+```
+
+Check your phone.
 
 ---
 
-## Usage
+## Making it run every morning
 
-### Run manually
-```bash
-python main.py              # Full pipeline: scrape + filter + AI screen + notify
-python main.py --dry-run    # Print results to terminal, don't send Telegram
-python main.py --no-ai      # Skip AI screening, use keyword filter only
+### Windows
+
+```powershell
+.\run.ps1 -DryRun        # test it first
 ```
 
-### Run daily via cron
+Then register it to run daily at 9am (edit the path to match where you put it):
+
+```powershell
+$action  = New-ScheduledTaskAction -Execute "powershell.exe" `
+    -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\path\to\job-automaton\run.ps1"'
+$trigger = New-ScheduledTaskTrigger -Daily -At 9am
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
+    -ExecutionTimeLimit (New-TimeSpan -Hours 2)
+Register-ScheduledTask -TaskName "JobAutomaton" -Action $action -Trigger $trigger -Settings $settings
+```
+
+To stop it later: `Unregister-ScheduledTask -TaskName "JobAutomaton"`
+
+### macOS / Linux
+
 ```bash
+./run.sh --dry-run       # test it first
 crontab -e
 ```
-Add:
+
+Add this line, with your own path:
+
 ```
 0 9 * * * /path/to/job-automaton/run.sh
 ```
 
-Edit `run.sh` to point to your Python path.
+Either way, output goes to `cron.log` in the project folder, so you can see what happened.
+
+**Note:** your computer has to be on and logged in at that hour. If it's asleep, the run
+happens the next time you wake it, not silently never.
 
 ---
 
-## Sources
+## Making it yours
 
-| Source | Method | Auth needed |
-|--------|--------|-------------|
-| Hacker News | Algolia API (public) | None |
-| LinkedIn | Public guest jobs API | None |
-| Telegram channels | Telethon (user API) | API ID + Hash from my.telegram.org |
-| Wellfound | Disabled (403 blocked) | — |
+Everything lives in `config.yaml`:
+
+| Setting | What it does |
+|---|---|
+| `roles` | The job titles you're hunting for. The single most important setting |
+| `bonus_keywords` | Nice-to-haves that nudge a job's score up |
+| `negative_keywords` | Instant turn-offs — "unpaid", "internship", whatever |
+| `min_salary` | Jobs advertising less won't get the salary bonus |
+| `min_score` | How picky the keyword pass is. Lower = more jobs, more noise |
+| `max_notifications` | How many messages per day, max. Default 15 |
+
+**One thing that isn't in the config yet:** the instructions given to Claude in step 3
+live in `PROMPT_TEMPLATE` at the top of `ai_filter.py`. Out of the box they're written for
+someone based in India who wants remote or India-based AI/ML work. If that's not you, edit
+that paragraph — it's plain English, so just describe what you're after and what you'd
+refuse.
 
 ---
 
-## Project structure
+## Where the jobs come from
+
+| Source | How | Setup needed |
+|---|---|---|
+| Hacker News | The monthly "Who is hiring?" thread, via a public API | None |
+| LinkedIn | Their public job search, no login | None |
+| Telegram channels | Reads job channels you already follow | API key from [my.telegram.org](https://my.telegram.org) |
+| Wellfound | Currently blocked by their bot protection | Disabled |
+
+Telegram channels are off by default. To turn them on, get an API ID and hash from
+[my.telegram.org](https://my.telegram.org) → *API development tools*, put them in
+`config.yaml`, set `enabled: true`, then run `python list_channels.py` to see which
+channels you're in and pick the job ones.
+
+---
+
+## When something goes wrong
+
+**No messages arrived.** Check `cron.log`. If it says jobs were sent, check you didn't
+block the bot in Telegram. If nothing was sent, you may simply have no new matches today —
+that's normal once the initial backlog clears.
+
+**"No module named yaml".** Dependencies didn't install. Try `python -m pip install -r
+requirements.txt`.
+
+**Everything gets rejected.** Your criteria are stricter than the market. Loosen the
+`PROMPT_TEMPLATE` paragraph in `ai_filter.py`, or lower `min_score` in `config.yaml`.
+
+**Irrelevant jobs get through.** Usually the opposite fix: make that same paragraph more
+specific about what you don't want.
+
+**It's slow.** Normal — Claude reads each job individually and each read takes up to a
+minute when run in the background. A morning run of 15–45 minutes is expected. It's a
+background job; you don't wait for it.
+
+**Jobs I wanted are gone.** Once a job is sent it's marked seen and never resent. To start
+fresh, delete `jobs.db` — the next run will treat everything as new.
+
+---
+
+## What's in the box
 
 ```
 job-automaton/
-├── config.example.yaml      # Template config — copy to config.yaml
-├── config.yaml              # Your config (gitignored)
-├── main.py                  # Orchestrator
-├── filter.py                # Keyword scoring + remote/salary detection
-├── ai_filter.py             # Claude AI screening
-├── notifier.py              # Telegram bot notifications
-├── db.py                    # SQLite storage + dedup
-├── list_channels.py         # Discover your Telegram channels
-├── run.sh                   # Cron runner script
-├── scrapers/
-│   ├── base.py              # Scraper interface
-│   ├── hn.py                # Hacker News
-│   ├── linkedin.py          # LinkedIn
-│   ├── wellfound.py         # Wellfound (disabled)
-│   └── telegram_channels.py # Telegram channel monitor
-├── requirements.txt
-└── README.md
+├── main.py                  # runs the whole thing
+├── filter.py                # the keyword scoring pass
+├── ai_filter.py             # the Claude reading pass
+├── notifier.py              # sends the Telegram messages
+├── db.py                    # remembers what you've already seen
+├── list_channels.py         # helper for Telegram channel setup
+├── run.ps1 / run.sh         # daily runners for Windows / Mac / Linux
+├── config.example.yaml      # copy this to config.yaml
+└── scrapers/                # one file per job source
 ```
 
 ---
 
-## Customization
+## Honest limitations
 
-- **Add roles**: Edit `keywords.roles` in `config.yaml`
-- **Change salary threshold**: Edit `keywords.min_salary`
-- **Add Telegram channels**: Add `@channelname` entries under `sources.telegram_channels.channels`
-- **More notifications**: Increase `max_notifications` (default 15)
-- **Scoring weights**: Edit `filter.py` — boost values for title match, remote, salary, etc.
+- **LinkedIn scraping is fragile.** It reads a public page that LinkedIn can change or
+  rate-limit at any time. When it breaks, the other sources keep working.
+- **It only sees three sources.** It's not a replacement for applying directly at
+  companies you care about.
+- **It never sends a job unscreened.** If Claude is unreachable, jobs wait for the next
+  run rather than flooding you with unchecked results.
+
+---
+
+## License
+
+Do whatever you like with it.

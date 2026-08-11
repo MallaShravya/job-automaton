@@ -5,10 +5,22 @@ import subprocess
 
 
 PROMPT_TEMPLATE = """You are a job screening assistant. Evaluate this job posting for a candidate looking for:
-- Roles: AI Engineer, ML Engineer, Data Scientist, Product Engineer, Product Manager, Crypto x AI
-- Must be: Global remote (NOT restricted to US/specific country only)
-- Minimum salary: $85,000 USD/year
-- NOT interested in: non-tech roles (sales, marketing, compliance, BD, ops), US-only remote
+- Roles: software / AI / ML / data / product roles — AI Engineer, ML Engineer, Data
+  Scientist, Product Manager, Crypto x AI, and Product Engineer in the SOFTWARE sense.
+  "Product Engineer" at a manufacturing, industrial, automotive, plastics or hardware
+  company is a mechanical engineering job, NOT this — reject those.
+- Location: the candidate is based in India and cannot relocate. Accept a role only if
+  it is (a) remote and open to India — worldwide/global/"anywhere", or explicitly
+  including India — or (b) based in India, whether on-site, hybrid or remote.
+  Reject remote roles fenced to a region that excludes India ("Remote - US only",
+  "Remote - EU", "must be in EST"), and reject on-site roles outside India.
+- Salary: roughly $50,000 USD/year or more.
+- NOT interested in: non-tech roles (sales, marketing, compliance, BD, ops), or posts that
+  are not actual job openings (news, promos, price updates, hiring-service ads)
+
+Judge the posting on what it actually states. Do not reject over information that is
+simply absent — an unstated salary or unstated location is not a reason to reject. But
+DO reject whenever a fact the posting DOES state conflicts with the criteria above.
 
 Job posting:
 Title: {title}
@@ -20,30 +32,54 @@ Reply with ONLY this JSON, nothing else:
 {{"pass": true/false, "reason": "one sentence why"}}"""
 
 
-def ai_screen_jobs(jobs: list[dict], target_count: int = 15) -> list[dict]:
-    """Screen jobs using Claude CLI until we have target_count passing jobs."""
+# Each claude call costs ~55s under Task Scheduler, so an unbounded run over a
+# large backlog can outlast the scheduled task's time limit and get killed before
+# anything is persisted. Cap the work per run; the remainder waits for next time.
+MAX_SCREENED_PER_RUN = 50
+
+
+def ai_screen_jobs(jobs: list[dict], target_count: int = 15,
+                   max_screened: int = MAX_SCREENED_PER_RUN) -> tuple[list[dict], list[dict]]:
+    """Screen jobs using Claude CLI until we have target_count passing jobs.
+
+    Returns (passed, rejected). Jobs past the cutoff appear in NEITHER list —
+    they were never evaluated, so the caller must leave them queued rather than
+    treating "not passed" as "rejected".
+    """
     passed = []
+    rejected = []
     screened = 0
+    consecutive_errors = 0
 
     for job in jobs:
-        if len(passed) >= target_count:
+        if len(passed) >= target_count or screened >= max_screened:
             break
 
         screened += 1
         verdict = _screen_one(job)
 
         if verdict is None:
-            # If CLI fails, let it through (fail open)
-            passed.append(job)
-            print(f"  [{screened}] PASS (cli error, fail open): {job['title'][:60]}")
-        elif verdict.get("pass"):
+            # Never fail open — an unscreened job is worse than a late one. Leave
+            # it in neither list so it stays queued and gets screened next run.
+            consecutive_errors += 1
+            print(f"  [{screened}] DEFER (cli error): {job['title'][:60]}")
+            if consecutive_errors >= 3:
+                print("[AI] Claude CLI unreachable — aborting rather than sending "
+                      "unscreened jobs. Nothing consumed; will retry next run.")
+                return [], []
+            continue
+
+        consecutive_errors = 0
+        if verdict.get("pass"):
             passed.append(job)
             print(f"  [{screened}] PASS: {job['title'][:60]} — {verdict.get('reason', '')}")
         else:
+            rejected.append(job)
             print(f"  [{screened}] SKIP: {job['title'][:60]} — {verdict.get('reason', '')}")
 
-    print(f"\n[AI] Screened {screened} jobs, {len(passed)} passed")
-    return passed
+    queued = len(jobs) - screened
+    print(f"\n[AI] Screened {screened} jobs, {len(passed)} passed, {queued} left queued for next run")
+    return passed, rejected
 
 
 def _screen_one(job: dict) -> dict | None:
@@ -60,7 +96,13 @@ def _screen_one(job: dict) -> dict | None:
             ["claude", "-p", prompt, "--output-format", "json"],
             capture_output=True,
             text=True,
-            timeout=30,
+            # Generous: a cold claude start under Task Scheduler measured ~55s,
+            # far slower than the ~15s it takes from an interactive shell.
+            timeout=120,
+            # Without this the child inherits our stdin. Under Task Scheduler /
+            # cron there is no console, so that handle is invalid and claude
+            # blocks on it until the timeout fires.
+            stdin=subprocess.DEVNULL,
         )
 
         if result.returncode != 0:
