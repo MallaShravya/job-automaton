@@ -28,6 +28,28 @@ if (-not $Python) {
 Add-Content -Path $LogFile -Value "==============================" -Encoding utf8
 Add-Content -Path $LogFile -Value "Run: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -Encoding utf8
 
+# A run takes many minutes. If the machine sleeps partway through, Task Scheduler
+# kills it (result 0x40010004) and nothing is sent. Ask Windows to stay awake --
+# ES_CONTINUOUS | ES_SYSTEM_REQUIRED. The display may still switch off.
+$sleepBlocker = @'
+using System;
+using System.Runtime.InteropServices;
+public static class SleepBlocker {
+    [DllImport("kernel32.dll", SetLastError = true)]
+    public static extern uint SetThreadExecutionState(uint esFlags);
+    public const uint ES_CONTINUOUS = 0x80000000;
+    public const uint ES_SYSTEM_REQUIRED = 0x00000001;
+    public static void KeepAwake() { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED); }
+    public static void Release()   { SetThreadExecutionState(ES_CONTINUOUS); }
+}
+'@
+try {
+    Add-Type -TypeDefinition $sleepBlocker -ErrorAction Stop
+    [SleepBlocker]::KeepAwake()
+} catch {
+    Add-Content -Path $LogFile -Value "warning: could not block sleep - $($_.Exception.Message)" -Encoding utf8
+}
+
 # Python emits UTF-8; PowerShell must also DECODE the child's stdout as UTF-8,
 # or it falls back to the console codepage and turns "—" into "ΓÇö".
 $env:PYTHONIOENCODING = "utf-8"
@@ -50,6 +72,8 @@ if ($DryRun) { $PyArgs += "--dry-run" }
 & $Python $PyArgs 2>&1 |
     ForEach-Object { $_.ToString() } |
     Out-File -FilePath $LogFile -Append -Encoding utf8
+
+try { [SleepBlocker]::Release() } catch { }
 
 Add-Content -Path $LogFile -Value "Done: $(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')" -Encoding utf8
 Add-Content -Path $LogFile -Value "" -Encoding utf8

@@ -81,6 +81,37 @@ def _is_india_based(text: str) -> bool:
     return False
 
 
+# US state codes as they appear in "Detroit, MI" style location strings, plus
+# common non-India places. Used only to reject — never to accept — so a miss here
+# just means the AI screen makes the call instead.
+_US_STATES = ("AL AK AZ AR CA CO CT DE FL GA HI ID IL IN IA KS KY LA ME MD MA MI MN "
+              "MS MO MT NE NV NH NJ NM NY NC ND OH OK OR PA RI SC SD TN TX UT VT VA "
+              "WA WV WI WY DC").split()
+
+_NON_INDIA_LOCATION = re.compile(
+    r",\s*(?:" + "|".join(_US_STATES) + r")\b"
+    r"|\b(?:united states|u\.?s\.?a\.?|canada|united kingdom|england|ireland|"
+    r"germany|france|spain|netherlands|poland|singapore|japan|australia|"
+    r"new zealand|dubai|uae|israel|brazil|mexico|"
+    r"san francisco|new york|seattle|boston|chicago|austin|denver|atlanta|"
+    r"los angeles|london|berlin|amsterdam|paris|dublin|toronto|sydney)\b",
+    re.IGNORECASE,
+)
+
+
+def _location_is_reachable(text: str) -> bool:
+    """Cheap location gate, applied before the expensive AI screen.
+
+    The candidate is in India, so an on-site role elsewhere is unreachable. Order
+    matters: check remote and India FIRST, so "Remote (US)" or "Pune, IN" are not
+    thrown out by the non-India pattern. A posting that states no location at all
+    is kept — absence of information is not a mismatch.
+    """
+    if _is_remote_global(text) or _is_india_based(text):
+        return True
+    return not _NON_INDIA_LOCATION.search(text)
+
+
 def score_job(job: Job, config: dict) -> float:
     """Score a job 0-100 based on keyword relevance to the config."""
     keywords = config.get("keywords", {})
@@ -92,6 +123,11 @@ def score_job(job: Job, config: dict) -> float:
     title = job.title.lower()
     desc = job.description.lower()
     combined = f"{title} {desc}"
+
+    # Unreachable on-site location is disqualifying, not just low-scoring. Drop it
+    # here so the AI screen (~60s per job) is never spent on it.
+    if not _location_is_reachable(combined):
+        return 0.0
 
     score = 0.0
 

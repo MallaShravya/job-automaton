@@ -17,6 +17,15 @@ SEARCH_QUERIES = [
     "LLM Engineer",
 ]
 
+# An empty location returns US listings almost exclusively, which are unreachable
+# for an India-based candidate and waste the AI screen. Search where the jobs can
+# actually be taken: India, and remote-flagged roles (f_WT=2 is LinkedIn's
+# "Remote" workplace-type filter).
+SEARCH_SCOPES = [
+    {"label": "india", "location": "India", "extra": {}},
+    {"label": "remote", "location": "", "extra": {"f_WT": "2"}},
+]
+
 
 class LinkedInScraper(BaseScraper):
     name = "linkedin"
@@ -30,32 +39,35 @@ class LinkedInScraper(BaseScraper):
             "Accept-Language": "en-US,en;q=0.9",
         }
 
-        for query in SEARCH_QUERIES:
-            try:
-                params = {
-                    "keywords": query,
-                    "location": "",
-                    "f_TPR": "r604800",  # past week
-                    "start": 0,
-                }
+        for scope in SEARCH_SCOPES:
+            for query in SEARCH_QUERIES:
+                label = f"{query} [{scope['label']}]"
+                try:
+                    params = {
+                        "keywords": query,
+                        "location": scope["location"],
+                        "f_TPR": "r604800",  # past week
+                        "start": 0,
+                        **scope["extra"],
+                    }
 
-                resp = requests.get(
-                    LINKEDIN_JOBS_API,
-                    params=params,
-                    headers=headers,
-                    timeout=15,
-                )
+                    resp = requests.get(
+                        LINKEDIN_JOBS_API,
+                        params=params,
+                        headers=headers,
+                        timeout=15,
+                    )
 
-                if resp.status_code != 200:
-                    print(f"[LinkedIn] '{query}': HTTP {resp.status_code}")
-                    continue
+                    if resp.status_code != 200:
+                        print(f"[LinkedIn] '{label}': HTTP {resp.status_code}")
+                        continue
 
-                page_jobs = self._parse_response(resp.text, query)
-                jobs.extend(page_jobs)
-                print(f"[LinkedIn] '{query}': found {len(page_jobs)} jobs")
+                    page_jobs = self._parse_response(resp.text, query)
+                    jobs.extend(page_jobs)
+                    print(f"[LinkedIn] '{label}': found {len(page_jobs)} jobs")
 
-            except Exception as e:
-                print(f"[LinkedIn] '{query}': error — {e}")
+                except Exception as e:
+                    print(f"[LinkedIn] '{label}': error — {e}")
 
         # Dedup by URL
         seen = set()
