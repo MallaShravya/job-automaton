@@ -1,5 +1,8 @@
 """LinkedIn job scraper using their public jobs guest API."""
 
+import random
+import time
+
 import requests
 from urllib.parse import quote_plus
 from db import Job
@@ -26,6 +29,14 @@ SEARCH_SCOPES = [
     {"label": "remote", "location": "", "extra": {"f_WT": "2"}},
 ]
 
+# LinkedIn resets the connection on rapid back-to-back guest requests — a run that
+# fires all twelve queries flat out can lose ten of them to ConnectionResetError.
+# Space them out and retry, so a throttled query costs a few seconds, not the day's
+# entire LinkedIn supply.
+REQUEST_PAUSE = (2.0, 4.0)   # random seconds between queries
+MAX_ATTEMPTS = 3
+RETRY_BACKOFF = 5            # seconds, multiplied by attempt number
+
 
 class LinkedInScraper(BaseScraper):
     name = "linkedin"
@@ -39,35 +50,31 @@ class LinkedInScraper(BaseScraper):
             "Accept-Language": "en-US,en;q=0.9",
         }
 
+        # One session, so the connection is kept alive and reused across queries
+        # rather than renegotiated twelve times.
+        session = requests.Session()
+        session.headers.update(headers)
+
+        first = True
         for scope in SEARCH_SCOPES:
             for query in SEARCH_QUERIES:
                 label = f"{query} [{scope['label']}]"
-                try:
-                    params = {
-                        "keywords": query,
-                        "location": scope["location"],
-                        "f_TPR": "r604800",  # past week
-                        "start": 0,
-                        **scope["extra"],
-                    }
+                params = {
+                    "keywords": query,
+                    "location": scope["location"],
+                    "f_TPR": "r604800",  # past week
+                    "start": 0,
+                    **scope["extra"],
+                }
 
-                    resp = requests.get(
-                        LINKEDIN_JOBS_API,
-                        params=params,
-                        headers=headers,
-                        timeout=15,
-                    )
+                if not first:
+                    time.sleep(random.uniform(*REQUEST_PAUSE))
+                first = False
 
-                    if resp.status_code != 200:
-                        print(f"[LinkedIn] '{label}': HTTP {resp.status_code}")
-                        continue
-
-                    page_jobs = self._parse_response(resp.text, query)
+                page_jobs = self._fetch_with_retry(session, params, query, label)
+                if page_jobs is not None:
                     jobs.extend(page_jobs)
                     print(f"[LinkedIn] '{label}': found {len(page_jobs)} jobs")
-
-                except Exception as e:
-                    print(f"[LinkedIn] '{label}': error — {e}")
 
         # Dedup by URL
         seen = set()
@@ -79,6 +86,33 @@ class LinkedInScraper(BaseScraper):
 
         print(f"[LinkedIn] Total unique: {len(unique)} jobs")
         return unique
+
+    def _fetch_with_retry(self, session, params: dict, query: str,
+                          label: str) -> list[Job] | None:
+        """Run one search, retrying transient failures. None means the query was lost."""
+        for attempt in range(1, MAX_ATTEMPTS + 1):
+            try:
+                resp = session.get(LINKEDIN_JOBS_API, params=params, timeout=15)
+
+                if resp.status_code == 200:
+                    return self._parse_response(resp.text, query)
+
+                # 429 is throttling and 5xx is their side — both worth another go.
+                # A 4xx of any other kind is a bad request; retrying won't fix it.
+                if resp.status_code != 429 and resp.status_code < 500:
+                    print(f"[LinkedIn] '{label}': HTTP {resp.status_code}")
+                    return None
+
+                reason = f"HTTP {resp.status_code}"
+            except Exception as e:
+                reason = str(e)
+
+            if attempt < MAX_ATTEMPTS:
+                time.sleep(RETRY_BACKOFF * attempt)
+            else:
+                print(f"[LinkedIn] '{label}': gave up after {MAX_ATTEMPTS} attempts — {reason}")
+
+        return None
 
     def _parse_response(self, html: str, query: str) -> list[Job]:
         """Parse LinkedIn's guest API HTML response."""

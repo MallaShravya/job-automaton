@@ -82,6 +82,32 @@ def ai_screen_jobs(jobs: list[dict], target_count: int = 15,
     return passed, rejected
 
 
+def _extract_verdict(text: str) -> dict | None:
+    """Pull the {"pass": ..., "reason": ...} object out of Claude's reply.
+
+    Not a first-brace-to-last-brace slice: Claude sometimes prefixes or follows the
+    verdict with prose containing braces, and that span then holds two objects, which
+    json.loads rejects with "Extra data". Decode from each "{" instead and take the
+    first object that actually carries a verdict.
+    """
+    decoder = json.JSONDecoder()
+
+    for i, ch in enumerate(text):
+        if ch != "{":
+            continue
+        try:
+            obj, _ = decoder.raw_decode(text, i)
+        except json.JSONDecodeError:
+            continue
+        # A dict without "pass" is not a verdict. Keep looking, and if none turns
+        # up return None so the caller defers the job instead of reading the
+        # missing key as a rejection and retiring it unscreened.
+        if isinstance(obj, dict) and "pass" in obj:
+            return obj
+
+    return None
+
+
 def _screen_one(job: dict) -> dict | None:
     """Screen a single job using claude CLI. Returns parsed JSON or None on error."""
     prompt = PROMPT_TEMPLATE.format(
@@ -117,14 +143,7 @@ def _screen_one(job: dict) -> dict | None:
         except json.JSONDecodeError:
             text = output
 
-        # Extract the JSON verdict from Claude's response
-        # Find the JSON object in the text
-        start = text.find("{")
-        end = text.rfind("}") + 1
-        if start >= 0 and end > start:
-            return json.loads(text[start:end])
-
-        return None
+        return _extract_verdict(text)
 
     except (subprocess.TimeoutExpired, Exception) as e:
         print(f"  [AI] Error screening: {e}")

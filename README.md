@@ -148,12 +148,16 @@ Then register it to run daily at 9am (edit the path to match where you put it):
 
 ```powershell
 $action  = New-ScheduledTaskAction -Execute "powershell.exe" `
-    -Argument '-NoProfile -ExecutionPolicy Bypass -File "C:\path\to\job-automaton\run.ps1"'
+    -Argument '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\path\to\job-automaton\run.ps1"'
 $trigger = New-ScheduledTaskTrigger -Daily -At 9am
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
     -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 Register-ScheduledTask -TaskName "JobAutomaton" -Action $action -Trigger $trigger -Settings $settings
 ```
+
+> Keep `-WindowStyle Hidden`. Without it a PowerShell window pops up on your desktop
+> while the run works, and closing that window kills the run part-way — you get no
+> messages, and the task reports result `0xC000013A`.
 
 To stop it later: `Unregister-ScheduledTask -TaskName "JobAutomaton"`
 
