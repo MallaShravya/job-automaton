@@ -2,6 +2,7 @@
 
 import json
 import subprocess
+import time
 
 
 PROMPT_TEMPLATE = """You are a job screening assistant. Evaluate this job posting for a candidate looking for:
@@ -28,8 +29,10 @@ Company: {company}
 Source: {source}
 Description: {description}
 
-Reply with ONLY this JSON, nothing else:
-{{"pass": true/false, "reason": "one sentence why"}}"""
+Reply with ONLY this JSON, nothing else. State the reason first and let the verdict
+follow from it — once you have written the reason, do not argue yourself around to the
+opposite conclusion inside it:
+{{"reason": "one sentence why", "pass": true/false}}"""
 
 
 # Each claude call costs ~55s under Task Scheduler, so an unbounded run over a
@@ -37,18 +40,33 @@ Reply with ONLY this JSON, nothing else:
 # anything is persisted. Cap the work per run; the remainder waits for next time.
 MAX_SCREENED_PER_RUN = 50
 
+# A stalled call is usually transient — a throttle or a cold start, not the CLI
+# being gone. Retry the job before reporting a failure, so a slow minute doesn't
+# spend one of the few errors that trip the abort below.
+CLI_ATTEMPTS = 3
+CLI_RETRY_BACKOFF_SECONDS = (5, 15)
+
+# Generous: a cold claude start under Task Scheduler measured ~55s, far slower
+# than the ~15s it takes from an interactive shell.
+CLI_TIMEOUT_SECONDS = 120
+
+# Consecutive *jobs* (each already retried CLI_ATTEMPTS times) that must fail
+# before we conclude the CLI is genuinely unreachable and stop screening.
+CLI_ABORT_AFTER = 3
+
 
 def ai_screen_jobs(jobs: list[dict], target_count: int = 15,
                    max_screened: int = MAX_SCREENED_PER_RUN) -> tuple[list[dict], list[dict]]:
     """Screen jobs using Claude CLI until we have target_count passing jobs.
 
-    Returns (passed, rejected). Jobs past the cutoff appear in NEITHER list —
-    they were never evaluated, so the caller must leave them queued rather than
-    treating "not passed" as "rejected".
+    Returns (passed, rejected). Jobs past the cutoff, and jobs the CLI failed on,
+    appear in NEITHER list — they were never judged, so the caller must leave them
+    queued rather than treating "not passed" as "rejected".
     """
     passed = []
     rejected = []
     screened = 0
+    deferred = 0
     consecutive_errors = 0
 
     for job in jobs:
@@ -62,11 +80,17 @@ def ai_screen_jobs(jobs: list[dict], target_count: int = 15,
             # Never fail open — an unscreened job is worse than a late one. Leave
             # it in neither list so it stays queued and gets screened next run.
             consecutive_errors += 1
+            deferred += 1
             print(f"  [{screened}] DEFER (cli error): {job['title'][:60]}")
-            if consecutive_errors >= 3:
-                print("[AI] Claude CLI unreachable — aborting rather than sending "
-                      "unscreened jobs. Nothing consumed; will retry next run.")
-                return [], []
+            if consecutive_errors >= CLI_ABORT_AFTER:
+                # Stop screening, but keep what we already have. The guard exists
+                # to stop UNSCREENED jobs going out; jobs screened before the CLI
+                # died are unaffected by it, and discarding them turns a transient
+                # stall into a whole missed delivery.
+                print(f"[AI] Claude CLI unreachable after {consecutive_errors} "
+                      f"consecutive failures — stopping early with what is already "
+                      f"screened. Unscreened jobs stay queued for next run.")
+                break
             continue
 
         consecutive_errors = 0
@@ -77,8 +101,11 @@ def ai_screen_jobs(jobs: list[dict], target_count: int = 15,
             rejected.append(job)
             print(f"  [{screened}] SKIP: {job['title'][:60]} — {verdict.get('reason', '')}")
 
-    queued = len(jobs) - screened
-    print(f"\n[AI] Screened {screened} jobs, {len(passed)} passed, {queued} left queued for next run")
+    # Deferred jobs were attempted but never judged, so they stay queued too —
+    # count them alongside the ones past the cutoff.
+    queued = len(jobs) - screened + deferred
+    print(f"\n[AI] Judged {screened - deferred} jobs, {len(passed)} passed, "
+          f"{queued} left queued for next run")
     return passed, rejected
 
 
@@ -109,7 +136,11 @@ def _extract_verdict(text: str) -> dict | None:
 
 
 def _screen_one(job: dict) -> dict | None:
-    """Screen a single job using claude CLI. Returns parsed JSON or None on error."""
+    """Screen a single job using claude CLI. Returns parsed JSON or None on error.
+
+    Retries a failed call before giving up: the failure that matters is "the CLI
+    is unreachable", and a single timeout is weak evidence of that.
+    """
     prompt = PROMPT_TEMPLATE.format(
         title=job.get("title", ""),
         company=job.get("company", ""),
@@ -117,14 +148,27 @@ def _screen_one(job: dict) -> dict | None:
         description=job.get("description", "")[:500],
     )
 
+    for attempt in range(CLI_ATTEMPTS):
+        verdict = _invoke_claude(prompt)
+        if verdict is not None:
+            return verdict
+        if attempt < CLI_ATTEMPTS - 1:
+            backoff = CLI_RETRY_BACKOFF_SECONDS[attempt]
+            print(f"  [AI] Retrying in {backoff}s "
+                  f"(attempt {attempt + 2}/{CLI_ATTEMPTS})")
+            time.sleep(backoff)
+
+    return None
+
+
+def _invoke_claude(prompt: str) -> dict | None:
+    """One claude CLI call. Returns the parsed verdict, or None if it failed."""
     try:
         result = subprocess.run(
             ["claude", "-p", prompt, "--output-format", "json"],
             capture_output=True,
             text=True,
-            # Generous: a cold claude start under Task Scheduler measured ~55s,
-            # far slower than the ~15s it takes from an interactive shell.
-            timeout=120,
+            timeout=CLI_TIMEOUT_SECONDS,
             # Without this the child inherits our stdin. Under Task Scheduler /
             # cron there is no console, so that handle is invalid and claude
             # blocks on it until the timeout fires.
@@ -145,6 +189,11 @@ def _screen_one(job: dict) -> dict | None:
 
         return _extract_verdict(text)
 
-    except (subprocess.TimeoutExpired, Exception) as e:
-        print(f"  [AI] Error screening: {e}")
+    except subprocess.TimeoutExpired:
+        # str(TimeoutExpired) embeds the whole command, i.e. the entire prompt.
+        # With retries that buries the log in duplicate prompt text.
+        print(f"  [AI] Error screening: claude timed out after {CLI_TIMEOUT_SECONDS}s")
+        return None
+    except Exception as e:
+        print(f"  [AI] Error screening: {type(e).__name__}: {e}")
         return None

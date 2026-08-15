@@ -1,7 +1,7 @@
 import sqlite3
 import hashlib
 from dataclasses import dataclass, asdict
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Optional
 
@@ -72,8 +72,43 @@ def mark_notified(conn: sqlite3.Connection, url_hash: str):
     conn.commit()
 
 
-def get_unnotified(conn: sqlite3.Connection) -> list[dict]:
-    rows = conn.execute(
-        "SELECT * FROM jobs WHERE notified = 0 ORDER BY score DESC"
-    ).fetchall()
+def _age_cutoff(max_age_days: int) -> str:
+    """ISO timestamp for the oldest discovery time still considered fresh."""
+    return (datetime.utcnow() - timedelta(days=max_age_days)).isoformat()
+
+
+def expire_stale(conn: sqlite3.Connection, max_age_days: int) -> int:
+    """Retire unsent jobs older than the freshness window. Returns how many.
+
+    A digest is only worth reading if it is current. Each run screens at most
+    MAX_SCREENED_PER_RUN and sends at most max_notifications, so on a busy day
+    the surplus would otherwise sit in the queue and dribble out days later.
+    Retiring is marking notified, NOT deleting: the row is what stops the same
+    URL being rediscovered as new tomorrow.
+    """
+    cur = conn.execute(
+        "UPDATE jobs SET notified = 1 WHERE notified = 0 AND discovered_at < ?",
+        (_age_cutoff(max_age_days),),
+    )
+    conn.commit()
+    return cur.rowcount
+
+
+def get_unnotified(conn: sqlite3.Connection,
+                   max_age_days: int | None = None) -> list[dict]:
+    """Unsent jobs, freshest day first and best-scoring within each day.
+
+    Ordering by whole day rather than raw timestamp keeps score meaningful as a
+    tiebreak — every job in a run has a distinct discovered_at, so ordering by
+    the bare timestamp would sort by scrape order and ignore score entirely.
+    """
+    sql = "SELECT * FROM jobs WHERE notified = 0"
+    params: list = []
+
+    if max_age_days is not None:
+        sql += " AND discovered_at >= ?"
+        params.append(_age_cutoff(max_age_days))
+
+    sql += " ORDER BY date(discovered_at) DESC, score DESC"
+    rows = conn.execute(sql, params).fetchall()
     return [dict(r) for r in rows]

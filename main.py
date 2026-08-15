@@ -5,7 +5,7 @@ import sys
 import yaml
 from pathlib import Path
 
-from db import get_db, insert_job, mark_notified, get_unnotified
+from db import get_db, insert_job, mark_notified, get_unnotified, expire_stale
 from filter import filter_jobs
 from notifier import send_telegram, print_jobs
 from scrapers import ALL_SCRAPERS
@@ -73,8 +73,17 @@ def run(dry_run: bool = False):
 
     print(f"New (not seen before): {new_count} jobs")
 
-    # 4. Get unnotified jobs and send notifications
-    unnotified = get_unnotified(conn)
+    # 4. Get unnotified jobs and send notifications.
+    # Drop anything that has aged out first, so a backlog can never turn the
+    # daily digest into a slow drip of week-old postings. Not on a dry run,
+    # which must leave the queue exactly as it found it.
+    max_age_days = config.get("max_job_age_days", 2)
+    if max_age_days and not dry_run:
+        expired = expire_stale(conn, max_age_days)
+        if expired:
+            print(f"Expired {expired} job(s) older than {max_age_days} days")
+
+    unnotified = get_unnotified(conn, max_age_days=max_age_days or None)
     if not unnotified:
         print("No new jobs to notify about.")
         return

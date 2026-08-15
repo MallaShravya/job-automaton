@@ -83,3 +83,9 @@ sources:
 
 # Max notifications per run (to avoid spam)
 max_notifications: 15
+
+# How old a posting may be, in days since discovery, and still be worth sending.
+# Anything older is dropped unsent rather than queued, so the digest stays current
+# instead of dribbling out a backlog. 2 keeps yesterday's finds alive so a single
+# missed run doesn't lose a day; set 1 for strictly same-day, 0 to disable ageing.
+max_job_age_days: 2

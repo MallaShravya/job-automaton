@@ -150,10 +150,15 @@ Then register it to run daily at 9am (edit the path to match where you put it):
 $action  = New-ScheduledTaskAction -Execute "powershell.exe" `
     -Argument '-NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File "C:\path\to\job-automaton\run.ps1"'
 $trigger = New-ScheduledTaskTrigger -Daily -At 9am
-$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable `
+$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -WakeToRun `
     -ExecutionTimeLimit (New-TimeSpan -Hours 2)
 Register-ScheduledTask -TaskName "JobAutomaton" -Action $action -Trigger $trigger -Settings $settings
 ```
+
+> `-WakeToRun` wakes a sleeping machine at 9am. Without it you still get the run —
+> `-StartWhenAvailable` catches up on the missed trigger — but not until you next
+> open the laptop, so the morning digest can land in the evening. Wake timers must
+> also be allowed in Windows power settings, and Windows ignores them on battery.
 
 > Keep `-WindowStyle Hidden`. Without it a PowerShell window pops up on your desktop
 > while the run works, and closing that window kills the run part-way — you get no
@@ -193,6 +198,14 @@ Everything lives in `config.yaml`:
 | `min_salary` | Jobs advertising less won't get the salary bonus |
 | `min_score` | How picky the keyword pass is. Lower = more jobs, more noise |
 | `max_notifications` | How many messages per day, max. Default 15 |
+| `max_job_age_days` | Drop unsent jobs older than this instead of queueing them. Default 2 |
+
+**On freshness.** A busy day can turn up more matches than `max_notifications` will
+send. The surplus is *dropped, not saved* — otherwise the queue grows and each morning's
+digest is really last week's leftovers. `max_job_age_days: 2` keeps yesterday's finds
+alive so one missed run doesn't cost you a day; use `1` for strictly same-day, or `0` to
+turn ageing off and go back to draining a backlog. Dropped jobs stay in the database as
+dedup records, so they won't come back as "new" tomorrow.
 
 **One thing that isn't in the config yet:** the instructions given to Claude in step 3
 live in `PROMPT_TEMPLATE` at the top of `ai_filter.py`. Out of the box they're written for
