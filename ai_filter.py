@@ -5,23 +5,61 @@ import subprocess
 import time
 
 
-PROMPT_TEMPLATE = """You are a job screening assistant. Evaluate this job posting for a candidate looking for:
-- Roles: software / AI / ML / data / product roles — AI Engineer, ML Engineer, Data
-  Scientist, Product Manager, Crypto x AI, and Product Engineer in the SOFTWARE sense.
-  "Product Engineer" at a manufacturing, industrial, automotive, plastics or hardware
-  company is a mechanical engineering job, NOT this — reject those.
-- Location: the candidate is based in India and cannot relocate. Accept a role only if
-  it is (a) remote and open to India — worldwide/global/"anywhere", or explicitly
-  including India — or (b) based in India, whether on-site, hybrid or remote.
-  Reject remote roles fenced to a region that excludes India ("Remote - US only",
-  "Remote - EU", "must be in EST"), and reject on-site roles outside India.
-- Salary: roughly $50,000 USD/year or more.
-- NOT interested in: non-tech roles (sales, marketing, compliance, BD, ops), or posts that
-  are not actual job openings (news, promos, price updates, hiring-service ads)
+PROMPT_TEMPLATE = """You are a job screening assistant. Evaluate this job posting for a
+candidate with roughly 3.5 years of experience building LLM agent systems: agent memory
+architecture, retrieval and RAG, agent evaluation frameworks, and orchestration with
+Google's ADK. Background is Python, GCP, and computer vision. Based in Hyderabad, willing
+to relocate anywhere in India.
+
+The target is AGENT ENGINEERING specifically, not machine learning in general. Apply that
+preference strictly: it is better to return nothing today than to pass a generic ML role.
+
+ACCEPT:
+- Agent and LLM engineering: agent runtimes, orchestration, tool and function calling,
+  prompt systems, RAG and retrieval, agent memory, agent evaluation and observability.
+- Applied AI or GenAI engineering where LLMs are the system being built, and where the
+  posting describes agentic behaviour: multi-step reasoning, tool use, planning, autonomy,
+  or an assistant acting on a user's behalf.
+- A role titled "Machine Learning Engineer" ONLY when the body clearly describes LLM or
+  agent work. The title alone is not enough.
+
+REJECT as not agent work, even though they are legitimate AI jobs:
+- Classical or traditional ML: predictive modelling, forecasting, recommendation systems,
+  time series, tabular data science, feature engineering as the main job.
+- Specialisms that are not agents: computer vision, 3D perception, robotics, speech and
+  ASR, MLOps and model-serving infrastructure, data engineering and pipelines.
+- Postings where the AI content is generic boilerplate with no mention of LLMs, agents,
+  RAG, or orchestration anywhere in the body.
+
+REJECT:
+- Any posting whose stated minimum experience is more than 5 years. A posting asking for
+  "6 to 7 years" is a reject even if everything else fits. Treat a stated range as its
+  lower bound. Say nothing about experience if the posting states none.
+- Mechanical, industrial, civil, chemical, or hardware engineering. Job titles in these
+  fields reuse our vocabulary: "Product Engineer", "Systems Engineer", "Applications
+  Engineer" and "Design Engineer" at a manufacturing, mineral processing, automotive,
+  semiconductor, plastics, or industrial company are NOT software roles. If the employer
+  makes physical goods and the role is not clearly about software, reject it.
+- Customer-facing delivery roles: Forward Deployed Engineer, Solutions Engineer, Sales
+  Engineer, Implementation Consultant, Pre-Sales. These are a deliberate exclusion, not
+  an oversight, even when the posting mentions LLMs and agents.
+- Management: Engineering Manager, Director, Head of, VP, Principal, Staff and above.
+- Roles where AI appears only as a tool the team uses (for example "uses Copilot to code
+  faster") rather than as the system being built. Low-code and no-code workflow
+  configuration is not agent engineering.
+- Non-technical roles (sales, marketing, compliance, BD, ops), and posts that are not
+  actual job openings (news, promos, price updates, hiring-service ads).
+
+LOCATION: accept only if the role is (a) remote and open to India, meaning worldwide,
+global, "anywhere", or explicitly including India, or (b) located in India, whether
+on-site, hybrid or remote. Any Indian city is acceptable. Reject remote roles fenced to a
+region that excludes India ("Remote - US only", "Remote - EU", "must be in EST"), and
+reject on-site roles outside India.
 
 Judge the posting on what it actually states. Do not reject over information that is
-simply absent — an unstated salary or unstated location is not a reason to reject. But
-DO reject whenever a fact the posting DOES state conflicts with the criteria above.
+simply absent: an unstated salary, location, or experience requirement is not a reason to
+reject. But DO reject whenever a fact the posting DOES state conflicts with the criteria
+above.
 
 Job posting:
 Title: {title}
@@ -34,6 +72,13 @@ follow from it — once you have written the reason, do not argue yourself aroun
 opposite conclusion inside it:
 {{"reason": "one sentence why", "pass": true/false}}"""
 
+
+# How much posting text the screen actually sees. This was 500, which predates
+# postings having real bodies: the stated experience requirement, the location, and
+# what the employer makes usually sit in the back half of a job ad, so a 500-char
+# head showed the screen the marketing blurb and nothing it needed to judge on.
+# Welldoc's "6 to 7 years" sits near char 2000 of a 3300-char posting.
+DESCRIPTION_CHARS = 4000
 
 # Each claude call costs ~55s under Task Scheduler, so an unbounded run over a
 # large backlog can outlast the scheduled task's time limit and get killed before
@@ -145,7 +190,7 @@ def _screen_one(job: dict) -> dict | None:
         title=job.get("title", ""),
         company=job.get("company", ""),
         source=job.get("source", ""),
-        description=job.get("description", "")[:500],
+        description=job.get("description", "")[:DESCRIPTION_CHARS],
     )
 
     for attempt in range(CLI_ATTEMPTS):

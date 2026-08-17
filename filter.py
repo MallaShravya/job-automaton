@@ -92,9 +92,17 @@ _NON_INDIA_LOCATION = re.compile(
     r",\s*(?:" + "|".join(_US_STATES) + r")\b"
     r"|\b(?:united states|u\.?s\.?a\.?|canada|united kingdom|england|ireland|"
     r"germany|france|spain|netherlands|poland|singapore|japan|australia|"
-    r"new zealand|dubai|uae|israel|brazil|mexico|"
+    r"new zealand|dubai|uae|israel|brazil|mexico|philippines|vietnam|thailand|"
     r"san francisco|new york|seattle|boston|chicago|austin|denver|atlanta|"
-    r"los angeles|london|berlin|amsterdam|paris|dublin|toronto|sydney)\b",
+    r"los angeles|london|berlin|amsterdam|paris|dublin|toronto|sydney|"
+    r"calgary|vancouver|montreal|ottawa|portland|phoenix|miami|dallas|houston|"
+    r"philadelphia|san diego|san jose|redwood city|palo alto|mountain view|"
+    r"sunnyvale|santa clara|bellevue|munich|zurich|stockholm|lisbon|madrid|"
+    r"barcelona|warsaw|tel aviv|manila|bangkok|melbourne|auckland|"
+    # Shorthands these boards actually use in their location field: Composio
+    # writes "sf", Arize writes "SoCal", Ashby writes "Remote (US: PST or EST)".
+    r"sf|socal|bay area)\b"
+    r"|\bus\s*:",
     re.IGNORECASE,
 )
 
@@ -112,10 +120,36 @@ def _location_is_reachable(text: str) -> bool:
     return not _NON_INDIA_LOCATION.search(text)
 
 
+def _location_hint(description: str) -> str:
+    """The location segment of a description, or "" if it has none.
+
+    Both scrapers build descriptions as "Title at Company | Location | body", so
+    the location is the second pipe-delimited field. Reading it separately matters:
+    judging location from the whole description means one passing mention of India
+    anywhere in an 8000-character job ad — an office list, a customer name, a
+    sentence about the market — marks a Redwood City role as Indian. That is
+    exactly what happened, and US roles tied with Bengaluru ones at the top.
+    """
+    parts = description.split("|")
+    return parts[1].strip() if len(parts) >= 3 else ""
+
+
+def _title_tier(title: str, candidates: list[str]) -> str | None:
+    """Return "exact" if a title contains one of these role names, "loose" if it
+    contains all of its words in any order, else None."""
+    for role in candidates:
+        if role in title:
+            return "exact"
+        if all(w in title for w in role.split()):
+            return "loose"
+    return None
+
+
 def score_job(job: Job, config: dict) -> float:
     """Score a job 0-100 based on keyword relevance to the config."""
     keywords = config.get("keywords", {})
     roles = [r.lower() for r in keywords.get("roles", [])]
+    secondary_roles = [r.lower() for r in keywords.get("secondary_roles", [])]
     bonus = [b.lower() for b in keywords.get("bonus_keywords", [])]
     negative = [n.lower() for n in keywords.get("negative_keywords", [])]
     min_salary = keywords.get("min_salary", 85000)
@@ -125,8 +159,9 @@ def score_job(job: Job, config: dict) -> float:
     combined = f"{title} {desc}"
 
     # Unreachable on-site location is disqualifying, not just low-scoring. Drop it
-    # here so the AI screen (~60s per job) is never spent on it.
-    if not _location_is_reachable(combined):
+    # here so the AI screen (~60s per job) is never spent on it. Judged on the
+    # location field when there is one, for the reason in _location_hint.
+    if not _location_is_reachable(_location_hint(job.description) or combined):
         return 0.0
 
     score = 0.0
@@ -135,37 +170,62 @@ def score_job(job: Job, config: dict) -> float:
     if job.source.startswith("telegram:"):
         score += 40
 
-    # Title match is high value (up to 60 points)
-    for role in roles:
-        if role in title:
-            score += 60
-            break
-        # Partial match in title
-        role_words = role.split()
-        if all(w in title for w in role_words):
-            score += 50
-            break
+    # Title match, tiered. Agent-centric titles in `roles` outrank the generic
+    # AI/ML titles in `secondary_roles`, because a flat +60 for both meant
+    # "Machine Learning Engineer" tied with "Agent Engineer" at the top of every
+    # digest and the generic ones win on volume. Secondary titles still surface,
+    # they just start lower and have to earn the rest from agent keywords.
+    hit = _title_tier(title, roles)
+    if hit:
+        score += 60 if hit == "exact" else 50
+    else:
+        hit = _title_tier(title, secondary_roles)
+        if hit:
+            score += 30 if hit == "exact" else 25
 
-    # Description match (up to 25 points)
+    # Description match (up to 25 points). Primary roles only: a generic title is
+    # not made relevant by the description repeating that same generic title.
     desc_matches = sum(1 for role in roles if role in desc)
     score += min(desc_matches * 10, 25)
 
-    # Bonus keywords (up to 15 points)
+    # Bonus keywords (up to 30 points). Raised from 15 so that agent signals can
+    # lift a genuinely agentic role that happens to carry a generic ML title,
+    # which is the case worth rescuing.
     bonus_matches = sum(1 for kw in bonus if kw in combined)
-    score += min(bonus_matches * 5, 15)
+    score += min(bonus_matches * 5, 30)
+
+    # Location scoring reads the location field alone where the posting has one,
+    # and only falls back to the full text when it does not. See _location_hint.
+    where = _location_hint(job.description) or combined
 
     # Location boost (+15 points) — remote or India-based both qualify
-    if _is_remote_global(combined) or _is_india_based(combined):
+    if _is_remote_global(where) or _is_india_based(where):
         score += 15
+
+    # Demote roles anchored to a named non-India place. Not a rejection:
+    # _location_is_reachable deliberately lets "Remote (US)" reach the AI screen
+    # rather than guessing from a regex. But screening costs ~55s per job and each
+    # run only affords ~50, so a board publishing one role for four countries
+    # would otherwise spend the budget on postings that cannot be taken.
+    #
+    # The title is checked alongside the location because boards encode the country
+    # there ("AI Engineer - Canada") while the location field says only "Calgary".
+    # The penalty is large on purpose: a US role scores ~130 before clamping, so a
+    # smaller one was entirely absorbed by the 100 ceiling and changed no ranking.
+    if _NON_INDIA_LOCATION.search(f"{title} {where}") and not _is_india_based(where):
+        score -= 60
 
     # Salary boost (+15 points if meets minimum)
     salary = _extract_salary(combined)
     if salary and salary >= min_salary:
         score += 15
 
-    # Negative keywords penalize
+    # Negative keywords penalize. Matched on word boundaries, not as bare substrings:
+    # "intern" is a substring of "internal", so plain containment quietly docked 30
+    # points from any posting mentioning internal tools. Keywords containing regex
+    # metacharacters ("8+ years") are escaped rather than compiled as patterns.
     for kw in negative:
-        if kw in combined:
+        if re.search(rf"\b{re.escape(kw)}\b", combined):
             score -= 30
 
     return max(0, min(100, score))
