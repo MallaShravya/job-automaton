@@ -72,6 +72,20 @@ def mark_notified(conn: sqlite3.Connection, url_hash: str):
     conn.commit()
 
 
+def update_description(conn: sqlite3.Connection, url_hash: str, description: str):
+    """Persist posting text fetched after the row was first inserted.
+
+    Worth storing rather than holding in memory: a job deferred by a CLI error is
+    re-screened next run, and without this it would be re-fetched from the source
+    every time.
+    """
+    conn.execute(
+        "UPDATE jobs SET description = ? WHERE url_hash = ?",
+        (description, url_hash),
+    )
+    conn.commit()
+
+
 def _age_cutoff(max_age_days: int) -> str:
     """ISO timestamp for the oldest discovery time still considered fresh."""
     return (datetime.utcnow() - timedelta(days=max_age_days)).isoformat()

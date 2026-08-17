@@ -219,10 +219,30 @@ refuse.
 
 | Source | How | Setup needed |
 |---|---|---|
+| Company ATS boards | Greenhouse, Lever and Ashby public APIs | List the companies you care about |
 | Hacker News | The monthly "Who is hiring?" thread, via a public API | None |
 | LinkedIn | Their public job search, no login | None |
+
 | Telegram channels | Reads job channels you already follow | API key from [my.telegram.org](https://my.telegram.org) |
 | Wellfound | Currently blocked by their bot protection | Disabled |
+
+**Start with the ATS boards.** This is the source worth tending. A LinkedIn hit usually
+cannot be applied to without driving a logged-in LinkedIn session, which risks your
+account; every ATS hit links straight to a real application form. The APIs also return
+the full job description, so the screen reads the whole ad rather than a title.
+
+Add a company by putting its board slug in `config.yaml` under `sources.ats.boards`.
+The slug is the last part of its careers URL: `job-boards.greenhouse.io/SLUG`,
+`jobs.lever.co/SLUG`, or `jobs.ashbyhq.com/SLUG`. If a company's careers page redirects
+to one of those three domains, it can be watched. Roughly a dozen companies is enough
+to be worth more than any aggregator, because you see a posting the week it goes up.
+
+LinkedIn's search endpoint returns job cards only, with no body text. Before step 3
+runs, the shortlist is enriched by fetching each posting's full description from
+LinkedIn's guest detail endpoint, so Claude can see stated experience requirements and
+what the employer actually does rather than judging on the title. This costs one paced
+request per shortlisted job and is why a run takes a few minutes longer than it used to.
+Postings that fail to fetch keep their card stub and are screened as before.
 
 Telegram channels are off by default. To turn them on, get an API ID and hash from
 [my.telegram.org](https://my.telegram.org) → *API development tools*, put them in

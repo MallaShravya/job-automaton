@@ -60,6 +60,17 @@ telegram:
 
 # Source-specific settings
 sources:
+  # Company ATS boards — the source most worth configuring. Every posting links to a
+  # real application form, and the APIs return the full job description. Find a
+  # company's slug in its careers URL: job-boards.greenhouse.io/SLUG,
+  # jobs.lever.co/SLUG, or jobs.ashbyhq.com/SLUG. Replace these with your own targets.
+  ats:
+    enabled: true
+    boards:
+      # - {ats: ashby,      slug: "examplecorp", company: "Example Corp"}
+      # - {ats: greenhouse, slug: "examplecorp", company: "Example Corp"}
+      # - {ats: lever,      slug: "examplecorp", company: "Example Corp"}
+
   hn:
     enabled: true
   wellfound:

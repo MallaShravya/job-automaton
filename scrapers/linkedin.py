@@ -1,6 +1,7 @@
 """LinkedIn job scraper using their public jobs guest API."""
 
 import random
+import re
 import time
 
 import requests
@@ -10,6 +11,23 @@ from scrapers.base import BaseScraper
 
 # LinkedIn's public job search API (no auth required, used by their job pages)
 LINKEDIN_JOBS_API = "https://www.linkedin.com/jobs-guest/jobs/api/seeMoreJobPostings/search"
+
+# The search endpoint returns cards only: title, company, location, no body text.
+# This second guest endpoint returns the actual posting, keyed by the numeric job
+# id at the end of the job URL.
+LINKEDIN_JOB_DETAIL_API = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{job_id}"
+
+# Enrichment pacing. The detail endpoint throttles harder than search: a bare
+# back-to-back request pair reliably draws ConnectionResetError, so reuse one
+# session and space the calls out.
+DETAIL_PAUSE = (2.0, 4.0)
+DETAIL_ATTEMPTS = 3
+DETAIL_BACKOFF = 4          # seconds, multiplied by attempt number
+DETAIL_TIMEOUT = 20
+
+# A card-derived description is "Title at Company | Location" and runs well under
+# this. Anything longer already has real text and is left alone.
+STUB_DESCRIPTION_CHARS = 300
 
 SEARCH_QUERIES = [
     "AI Engineer",
@@ -36,6 +54,102 @@ SEARCH_SCOPES = [
 REQUEST_PAUSE = (2.0, 4.0)   # random seconds between queries
 MAX_ATTEMPTS = 3
 RETRY_BACKOFF = 5            # seconds, multiplied by attempt number
+
+
+_JOB_ID_RE = re.compile(r"(\d{6,})(?:/)?$")
+
+
+def _job_id_from_url(url: str) -> str | None:
+    """Pull the numeric posting id off a LinkedIn job URL.
+
+    URLs look like .../jobs/view/ai-engineer-at-welldoc-4372790022 — the id is the
+    trailing digit run, and the slug before it is not stable enough to parse.
+    """
+    match = _JOB_ID_RE.search((url or "").split("?")[0].rstrip("/"))
+    return match.group(1) if match else None
+
+
+def _parse_detail(html: str) -> str:
+    from bs4 import BeautifulSoup
+
+    soup = BeautifulSoup(html, "html.parser")
+    el = soup.select_one(".description__text, .show-more-less-html__markup")
+    if not el:
+        return ""
+    return re.sub(r"\s+", " ", el.get_text(" ", strip=True))
+
+
+def fetch_descriptions(jobs: list[dict], limit: int) -> int:
+    """Fill in real posting text for LinkedIn jobs that only have a card stub.
+
+    The search endpoint gives no body text, so without this the AI screen judges a
+    posting on its title alone: it cannot see that a role wants 6 to 7 years, or
+    that "Product Engineer" is a mineral-processing job. Mutates each dict in place
+    and returns how many were enriched.
+
+    Fails soft in every direction. A posting we cannot fetch keeps its stub and gets
+    screened on the title as before, which is no worse than the previous behaviour.
+    """
+    session = requests.Session()
+    session.headers.update({
+        "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+                      "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+    })
+
+    enriched = 0
+    attempted = 0
+
+    for job in jobs:
+        if attempted >= limit:
+            break
+        if job.get("source") != "linkedin":
+            continue
+        if len(job.get("description") or "") > STUB_DESCRIPTION_CHARS:
+            continue
+
+        job_id = _job_id_from_url(job.get("url", ""))
+        if not job_id:
+            continue
+
+        if attempted:
+            time.sleep(random.uniform(*DETAIL_PAUSE))
+        attempted += 1
+
+        text = _fetch_one(session, job_id)
+        if not text:
+            continue
+
+        # Keep the stub in front: it carries the location, which the posting body
+        # often omits, and the location gate downstream reads the description.
+        job["description"] = f"{job['description']} | {text}"[:6000]
+        enriched += 1
+
+    if attempted:
+        print(f"[LinkedIn] Fetched full text for {enriched}/{attempted} postings")
+    return enriched
+
+
+def _fetch_one(session, job_id: str) -> str:
+    for attempt in range(1, DETAIL_ATTEMPTS + 1):
+        try:
+            resp = session.get(
+                LINKEDIN_JOB_DETAIL_API.format(job_id=job_id),
+                timeout=DETAIL_TIMEOUT,
+            )
+            if resp.status_code == 200:
+                return _parse_detail(resp.text)
+            # 404 means the posting is gone; retrying cannot bring it back.
+            if resp.status_code != 429 and resp.status_code < 500:
+                return ""
+        except Exception:
+            pass
+
+        if attempt < DETAIL_ATTEMPTS:
+            time.sleep(DETAIL_BACKOFF * attempt)
+
+    return ""
 
 
 class LinkedInScraper(BaseScraper):

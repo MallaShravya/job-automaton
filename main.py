@@ -5,14 +5,27 @@ import sys
 import yaml
 from pathlib import Path
 
-from db import get_db, insert_job, mark_notified, get_unnotified, expire_stale
+from db import (get_db, insert_job, mark_notified, get_unnotified, expire_stale,
+                update_description)
 from filter import filter_jobs
 from notifier import send_telegram, print_jobs
 from scrapers import ALL_SCRAPERS
+from scrapers.ats import ATSScraper
+from scrapers.linkedin import fetch_descriptions
 from scrapers.telegram_channels import TelegramChannelScraper
 from ai_filter import ai_screen_jobs
 
 CONFIG_PATH = Path(__file__).parent / "config.yaml"
+
+# Windows consoles default to cp1252, which cannot encode the typographic characters
+# real job ads are full of: non-breaking hyphens, curly quotes, em dashes. Printing
+# one raised UnicodeEncodeError and killed the whole run mid-digest. Job text is
+# input, not something to trust, so degrade the display instead of failing.
+for _stream in (sys.stdout, sys.stderr):
+    try:
+        _stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):
+        pass
 
 
 def load_config() -> dict:
@@ -46,6 +59,15 @@ def run(dry_run: bool = False):
             all_jobs.extend(jobs)
         except Exception as e:
             print(f"[{scraper.name}] Error: {e}")
+
+    # ATS boards (needs config for the company list)
+    if config.get("sources", {}).get("ats", {}).get("enabled", False):
+        try:
+            all_jobs.extend(ATSScraper(config).scrape())
+        except Exception as e:
+            print(f"[ATS] Error: {e}")
+    else:
+        print("[ATS] Skipped (disabled)")
 
     # Telegram channels (needs config for API credentials)
     tg_channels_config = config.get("sources", {}).get("telegram_channels", {})
@@ -90,8 +112,20 @@ def run(dry_run: bool = False):
 
     max_notif = config.get("max_notifications", 15)
 
-    # 5. AI screening — only screen what we'd send
+    # 5. Fetch full posting text for the queue, before the AI screen reads it.
+    # LinkedIn's search endpoint returns cards with no body, so without this step
+    # the screen judges a posting on its title alone and cannot see a stated
+    # experience requirement or what the company actually makes. Done here rather
+    # than at scrape time so only the shortlist costs a request each.
     no_ai = "--no-ai" in sys.argv
+    if not no_ai:
+        screen_budget = min(len(unnotified), max_notif * 3)
+        enriched = fetch_descriptions(unnotified, limit=screen_budget)
+        if enriched and not dry_run:
+            for job in unnotified:
+                update_description(conn, job["url_hash"], job["description"])
+
+    # 6. AI screening — only screen what we'd send
     if not no_ai:
         print(f"\n[AI] Screening top candidates to find {max_notif} quality matches...")
         screened, rejected = ai_screen_jobs(unnotified, target_count=max_notif)
