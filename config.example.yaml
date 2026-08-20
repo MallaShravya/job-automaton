@@ -38,6 +38,9 @@ keywords:
     - "RAG"
     - "agent"
 
+  # Pay floor in lakhs per annum; postings topping out below this are demoted.
+  min_lpa: 30
+
   # Minimum salary to prioritize (USD)
   min_salary: 50000
 
@@ -71,10 +74,19 @@ sources:
       # - {ats: greenhouse, slug: "examplecorp", company: "Example Corp"}
       # - {ats: lever,      slug: "examplecorp", company: "Example Corp"}
 
+  # Wellfound. Publishes salary and required years as structured fields, which no
+  # other source here does. Slugs come from wellfound.com/role/l/<slug>/<location>.
+  wellfound:
+    enabled: true
+    roles:
+      - "ai-engineer"
+      - "machine-learning-engineer"
+    locations:
+      - "india"
+    max_pages: 4
+
   hn:
     enabled: true
-  wellfound:
-    enabled: false  # 403 blocked — needs headless browser
   linkedin:
     enabled: true
   telegram_channels:

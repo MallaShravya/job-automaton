@@ -12,6 +12,7 @@ from notifier import send_telegram, print_jobs
 from scrapers import ALL_SCRAPERS
 from scrapers.ats import ATSScraper
 from scrapers.linkedin import fetch_descriptions
+from scrapers.wellfound import WellfoundScraper
 from scrapers.telegram_channels import TelegramChannelScraper
 from ai_filter import ai_screen_jobs
 
@@ -68,6 +69,16 @@ def run(dry_run: bool = False):
             print(f"[ATS] Error: {e}")
     else:
         print("[ATS] Skipped (disabled)")
+
+    # Wellfound (needs config for role slugs). Worth its own block because it is the
+    # only source that reports salary and required years as structured fields.
+    if config.get("sources", {}).get("wellfound", {}).get("enabled", False):
+        try:
+            all_jobs.extend(WellfoundScraper(config).scrape())
+        except Exception as e:
+            print(f"[Wellfound] Error: {e}")
+    else:
+        print("[Wellfound] Skipped (disabled)")
 
     # Telegram channels (needs config for API credentials)
     tg_channels_config = config.get("sources", {}).get("telegram_channels", {})

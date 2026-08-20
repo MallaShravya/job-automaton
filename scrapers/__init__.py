@@ -1,5 +1,5 @@
 from scrapers.hn import HNScraper
-from scrapers.wellfound import WellfoundScraper
 from scrapers.linkedin import LinkedInScraper
 
-ALL_SCRAPERS = [HNScraper, WellfoundScraper, LinkedInScraper]
+# Wellfound and ATS take config, so main.py constructs them directly.
+ALL_SCRAPERS = [HNScraper, LinkedInScraper]

@@ -224,7 +224,7 @@ refuse.
 | LinkedIn | Their public job search, no login | None |
 
 | Telegram channels | Reads job channels you already follow | API key from [my.telegram.org](https://my.telegram.org) |
-| Wellfound | Currently blocked by their bot protection | Disabled |
+| Wellfound | Their public role listings, no login | List the role slugs you want |
 
 **Start with the ATS boards.** This is the source worth tending. A LinkedIn hit usually
 cannot be applied to without driving a logged-in LinkedIn session, which risks your
@@ -236,6 +236,17 @@ The slug is the last part of its careers URL: `job-boards.greenhouse.io/SLUG`,
 `jobs.lever.co/SLUG`, or `jobs.ashbyhq.com/SLUG`. If a company's careers page redirects
 to one of those three domains, it can be watched. Roughly a dozen companies is enough
 to be worth more than any aggregator, because you see a posting the week it goes up.
+
+**Wellfound is the only source that tells you the money.** Every listing page ships a
+`__NEXT_DATA__` blob containing salary, required years, location and the full description
+as structured fields, so the scraper reads JSON rather than parsing HTML. That matters
+more than it sounds: a manual sweep in August 2026 found otherwise-identical "agentic AI"
+titles in India ranging from 3 LPA to 60 LPA. Every other board hides that until you are
+several rounds into a process. Set `keywords.min_lpa` and anything topping out below it is
+demoted rather than left to tie with roles paying five times more.
+
+Add a role by putting its slug under `sources.wellfound.roles`. The slug is the last part
+of a Wellfound URL: `wellfound.com/role/l/<slug>/<location>`.
 
 LinkedIn's search endpoint returns job cards only, with no body text. Before step 3
 runs, the shortlist is enriched by fetching each posting's full description from

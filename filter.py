@@ -120,6 +120,33 @@ def _location_is_reachable(text: str) -> bool:
     return not _NON_INDIA_LOCATION.search(text)
 
 
+_LPA = re.compile(r"₹\s*([\d.]+)\s*L\s*[–-]\s*₹?\s*([\d.]+)\s*L", re.I)
+_LPA_ONE = re.compile(r"₹\s*([\d.]+)\s*L(?!\s*[–-])", re.I)
+
+
+def _top_lpa(text: str) -> float | None:
+    """Highest lakhs-per-annum figure a posting quotes, or None if it quotes none.
+
+    Only Wellfound publishes salary as structured text today, so this is mostly a
+    Wellfound signal. It matters because that source shows identical agentic titles
+    in India spanning 3 LPA to 60 LPA: without reading the number, a role paying a
+    fifth of the current salary ranks level with one paying more.
+    """
+    m = _LPA.search(text)
+    if m:
+        try:
+            return max(float(m.group(1)), float(m.group(2)))
+        except ValueError:
+            return None
+    m = _LPA_ONE.search(text)
+    if m:
+        try:
+            return float(m.group(1))
+        except ValueError:
+            return None
+    return None
+
+
 def _location_hint(description: str) -> str:
     """The location segment of a description, or "" if it has none.
 
@@ -219,6 +246,15 @@ def score_job(job: Job, config: dict) -> float:
     salary = _extract_salary(combined)
     if salary and salary >= min_salary:
         score += 15
+
+    # Pay floor. A posting whose top-of-band is below what the candidate already earns
+    # is a pay cut however good the title, so demote rather than let it tie at 100.
+    # Not a rejection: bands are negotiable and some postings understate deliberately.
+    min_lpa = keywords.get("min_lpa")
+    if min_lpa:
+        top = _top_lpa(job.description)
+        if top is not None and top < float(min_lpa):
+            score -= 45
 
     # Negative keywords penalize. Matched on word boundaries, not as bare substrings:
     # "intern" is a substring of "internal", so plain containment quietly docked 30
